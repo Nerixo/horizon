@@ -21,7 +21,7 @@ impl Game<'_> {
     ) -> Option<[f64; 3]> {
         let at = if let Some(rider) = rider {
             if let Some(boat) = self.boats.iter().find(|boat| boat.id == vehicle_id) {
-                Some(self.boat_dismount_target(boat, f64::from(rider.width()), rider.yaw))
+                Some(self.boat_mob_dismount(boat, rider))
             } else if let Some(mount) = vehicle {
                 Some(
                     self.horse_dismount_mobs(mount, rider)
@@ -83,7 +83,24 @@ impl Game<'_> {
     }
     /// What the entity rides (`Entity.getVehicle`): `None` when it rides
     /// nothing, its actual vehicle is off-level, or the input handle is stale.
+    /// Client-side reads use passenger packets and the local player's predicted ride.
     pub(super) fn entity_vehicle(&self, entity: EntityRef) -> Option<EntityRef> {
+        if !self.is_logical_server() {
+            // A remembered passenger relationship must not resurrect an entity
+            // that left this client level, or an old level's entity handle.
+            if self.native_client_entity_target(entity).is_none()
+                && self.native_client_tracked(entity).is_none()
+            {
+                return None;
+            }
+            let remote = self.remote.as_ref().filter(|remote| remote.logged_in)?;
+            let vehicle_id = if i32::try_from(entity.id()).ok()? == remote.entity_id {
+                self.riding
+            } else {
+                remote.passenger_vehicles.get(&entity.id()).copied()
+            }?;
+            return self.entity(vehicle_id);
+        }
         self.native_vehicle(entity).flatten()
     }
     /// Whether the entity rides another object, including a retained off-level vehicle.
@@ -257,7 +274,7 @@ impl Game<'_> {
     /// top, and any other mob beside or on top of it. A mob leaves a boat as a player does, a
     /// cart by vanilla's search, a horse, camel or llama at its side or feet, and any other mob
     /// on top: vanilla's searches for `Animal` and the strider don't reach mobs yet, and those
-    /// for horses, `Animal` and the cart don't reach players. Nothing rides anything else, so
+    /// for horses and `Animal` don't reach players. Nothing rides anything else, so
     /// there it is the top of the box. Reads only: no `mob_ride` or dismount veto is asked and
     /// the passenger's pose stays. `None` for a stale handle, a passenger other than a player
     /// or a mob, a player with no motion state, or a vehicle whose box Horizon does not keep.
@@ -1043,6 +1060,46 @@ mod tests {
                 location: [0.0; 3]
             })));
             assert_eq!(game.riding, Some(61));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_rider_boards_another_cart_or_boat_straight_from_its_vehicle() {
+        use super::super::{
+            InteractTarget,
+            boats::Boat,
+            minecarts::{CartKind, Minecart},
+        };
+        use horizon_client::motion::PlayerMotion;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.carts
+                .push(Minecart::new(61, CartKind::Rideable, Vec3::ZERO));
+            game.carts
+                .push(Minecart::new(62, CartKind::Rideable, Vec3::ZERO));
+            let mut chest_boat = Boat::new(63, "oak".into(), Vec3::ZERO, 0.0);
+            chest_boat.chest = true;
+            game.boats.push(chest_boat);
+            let at = |id| {
+                Some(InteractTarget {
+                    id,
+                    location: [0.0; 3],
+                })
+            };
+            assert!(game.interact_cart(at(61)));
+            assert_eq!(game.riding, Some(61));
+            // Minecart.interact -> Entity.startRiding, which leaves the old
+            // vehicle first: the rider changes carts in one click.
+            assert!(game.interact_cart(at(62)));
+            assert_eq!(game.riding, Some(62));
+            // AbstractChestBoat.interact tries AbstractBoat.interact's
+            // boarding first; the chest only opens when that passes.
+            assert!(game.interact_boat(at(63)));
+            assert_eq!(game.riding, Some(63));
+            assert_eq!(game.container, None, "the chest stays closed");
+            assert!(game.interact_cart(at(61)));
+            assert_eq!(game.riding, Some(61), "and from a boat into a cart");
         });
     }
 

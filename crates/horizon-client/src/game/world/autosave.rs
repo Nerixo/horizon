@@ -53,8 +53,10 @@ impl Game<'_> {
         self.save_fight();
         self.save_wandering_trader();
         self.save_portal_arrivals();
-        self.save_stats();
-        self.save_advancements();
+        if !self.keep_owner_files {
+            self.save_stats();
+            self.save_advancements();
+        }
         self.save_scoreboard();
         self.save_bossbars();
         self.save_schedule();
@@ -62,12 +64,31 @@ impl Game<'_> {
         self.sync_level();
         // Level::write can synchronously replace the integrated owner file.
         let _ = self.finish_player_autosaves(true);
-        let stored_owner = self.store_owner();
-        write_level_for_role(
-            &mut self.level,
-            &self.world_root,
-            self.options.execution_role,
-        )?;
+        // A stop's player phase saved the owner before the world, or could not
+        // (`save_leaving_guests`): level.dat keeps that, and no player file follows it. An
+        // owner a panic displaced is unplaced, which `store_owner` skips, and `keep_owner_files`
+        // keeps their files.
+        let owner_saved = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.owner.as_ref())
+            .is_some_and(|o| self.stop_save(o.uuid) != super::lan::StopSave::Unsaved);
+        let stored_owner = if owner_saved {
+            None
+        } else {
+            self.store_owner()
+        };
+        if self.keep_owner_files || owner_saved {
+            // Crash teardown: `sync_level` filled the player from whatever is in place, not
+            // from the owner's last consistent state.
+            self.level.write_keeping_player(&self.world_root)?;
+        } else {
+            write_level_for_role(
+                &mut self.level,
+                &self.world_root,
+                self.options.execution_role,
+            )?;
+        }
         // PlayerEvent.SaveToFile for the owner, once level.dat is written.
         if let Some((uuid, name)) = stored_owner {
             let directory = horizon_client::lan::playerdata::directory(&self.world_root);
@@ -77,7 +98,9 @@ impl Game<'_> {
         // their own file (`PlayerDataStorage.save`); the owner is also in the
         // file level.dat names, which is the one it loads from
         // (`playerdata::load_owner`).
+        // A stop saved its players before the world and writes none after it.
         if self.options.execution_role == execution_role::ExecutionRole::DedicatedServer
+            && self.stop_players.is_none()
             && let Some(host) = self.lan.as_mut()
         {
             // The vehicle tree goes into a player's file when they leave

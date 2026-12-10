@@ -8,8 +8,12 @@
 pub mod banner_layer;
 pub mod blocks;
 pub mod bundle;
+#[cfg(test)]
+mod component_removal_tests;
 pub mod content_namespaces;
 pub mod cooldowns;
+#[cfg(test)]
+mod damage_ignored_match_tests;
 pub mod durability;
 pub mod enchant;
 pub mod equipment;
@@ -30,5 +34,7 @@ pub mod properties;
 pub mod random_sequences;
 pub mod recipe_filters;
 pub mod recipe_sources;
+#[cfg(test)]
+mod tag_tests;
 pub mod use_animation;
 pub use horizon_client_core::Result;

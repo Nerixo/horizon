@@ -138,11 +138,15 @@ pub fn parse_change(
     Ok((section.to_owned(), field.to_owned(), value))
 }
 
-/// The values vanilla uses for the numbers it clamps (`ChunkMap` keeps both distances within 2 to 32).
+/// The values vanilla uses for the numbers it clamps (`ChunkMap.setServerViewDistance` keeps the view
+/// distance within 2 to 32). The simulation distance has no clamp in vanilla: 0 and 1 tick less than 2, and
+/// past 32 the tickets reach no further.
 pub(crate) fn range(section: &str, field: &str) -> Option<std::ops::RangeInclusive<i64>> {
     match (section, field) {
-        ("server", "view_distance" | "simulation_distance") => Some(2..=32),
-        ("server", "max_view_distance") => Some(0..=32),
+        ("server", "view_distance") => Some(2..=32),
+        ("server", "simulation_distance") => Some(0..=32),
+        // Horizon's own far ring has no vanilla bound: the server owner picks it (the game reads an int).
+        ("server", "max_view_distance") => Some(0..=i64::from(i32::MAX)),
         ("server", "max_viewed_loaded_chunks" | "max_viewed_ticking_chunks") => Some(0..=65536),
         (
             "server",
@@ -261,7 +265,12 @@ pub fn apply(
 pub fn changeable_remotely(key: &str) -> bool {
     // Checked as written, but applied trimmed (parse_change): a key with any space in it,
     // " engine.path" for one, would pass here as another section and be written as itself.
-    if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    // A `=` is refused too: "{key}={value}" is split at the first one, so "anticheat.strikes="
+    // would be judged as the field `strikes=` and applied as the refused `anticheat.strikes`.
+    if key
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '=')
+    {
         return false;
     }
     let (section, field) = key.split_once('.').unwrap_or((key, ""));
@@ -308,6 +317,9 @@ mod tests {
             "chat_filter.words_file",
             "anticheat.log",
             "anticheat.strikes",
+            "anticheat.strikes=",
+            "engine.path=x",
+            "properties.rcon.password=",
         ] {
             assert!(!changeable_remotely(key), "{key:?}");
         }
@@ -346,6 +358,11 @@ mod tests {
             parse_change(&t, "server.motd= Friends only ").unwrap().2,
             toml::Value::String("Friends only".into())
         );
+        // Vanilla clamps the view distance only: a simulation distance of 1 is kept.
+        assert_eq!(
+            parse_change(&t, "server.simulation_distance=1").unwrap().2,
+            toml::Value::Integer(1)
+        );
         assert_eq!(
             parse_change(&t, "properties.spawn-protection=0").unwrap(),
             (
@@ -354,8 +371,16 @@ mod tests {
                 toml::Value::Integer(0)
             )
         );
+        // The far ring has no 32-chunk cap, unlike vanilla's view distance.
+        assert_eq!(
+            parse_change(&t, "server.max_view_distance=96").unwrap().2,
+            toml::Value::Integer(96)
+        );
         for (bad, says) in [
             ("server.view_distance=40", "use 2 to 32"),
+            ("server.view_distance=1", "use 2 to 32"),
+            ("server.simulation_distance=33", "use 0 to 32"),
+            ("server.max_view_distance=-1", "use 0 to"),
             ("server.max_players=many", "is a number"),
             ("server.online_mode=maybe", "use true or false"),
             ("server.colour=red", "is not a setting"),
@@ -605,5 +630,43 @@ mod tests {
         assert!(set(&dir, &["world.name=a/b", "server.port=1"]).is_err());
         assert_eq!(config::Config::load(&dir).unwrap(), cfg);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `horizon-server help` says which settings `config set` gives a running server at once; every setting it
+    /// names has a way to apply it (`live_line`), and `view_distance`, which has none, is not named.
+    #[test]
+    fn the_help_names_what_config_set_applies_at_once() {
+        let help = crate::HELP;
+        let paragraph = &help[help.find("  config set").unwrap()..];
+        let paragraph = &paragraph[..paragraph.find("  import FILE").unwrap()];
+        let (text, number) = (
+            |s: &str| toml::Value::String(s.into()),
+            |n| toml::Value::Integer(n),
+        );
+        for (named, section, field, value) in [
+            ("difficulty", "world", "difficulty", text("hard")),
+            ("default game mode", "world", "game_mode", text("creative")),
+            (
+                "whitelist",
+                "server",
+                "whitelist",
+                toml::Value::Boolean(true),
+            ),
+            ("message of the day", "server", "motd", text("Hi")),
+            ("player limit", "server", "max_players", number(8)),
+            ("backup", "backups", "keep", number(3)),
+            ("update", "updates", "keep", number(2)),
+        ] {
+            assert!(
+                live_line(section, field, &value).is_some(),
+                "{section}.{field} is applied at once"
+            );
+            assert!(
+                paragraph.contains(named),
+                "the help names {named:?}: {paragraph}"
+            );
+        }
+        assert!(live_line("server", "view_distance", &number(8)).is_none());
+        assert!(!paragraph.contains("view distance"));
     }
 }

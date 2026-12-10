@@ -23,8 +23,8 @@ JoinMultiplayerScreen.tick	inline	crates/horizon-client/src/multiplayer.rs::Scre
 JoinMultiplayerScreen.removed	port	crates/horizon-client/src/lan/discovery.rs::ScanInner::drop	dropping the list screen drops its scanner, and the drop stops the LAN scan
 JoinMultiplayerScreen.deleteCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	delete answer (ids 58, 59) removes the server, clears the selection and saves
 JoinMultiplayerScreen.editServerCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	edit save (id 50); the list reloads and re-pings after it
-JoinMultiplayerScreen.addServerCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	gap: minor: no hidden-server unhide (ServerList.unhide); add save (id 50, no index)
-JoinMultiplayerScreen.directJoinCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	gap: minor: a new address is not saved to the list first, as vanilla does; direct join (id 52) connects
+JoinMultiplayerScreen.addServerCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	a saved address brings a hidden entry of the same address back into the list (ServerList.unhide) and saves both lists; add and edit share id 50
+JoinMultiplayerScreen.directJoinCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	an address no shown or hidden entry has is saved first as a hidden entry named selectServer.defaultName (remember_direct_join); direct join (id 52) connects
 JoinMultiplayerScreen.keyPressed	port	crates/horizon-client/src/title.rs::Title::refresh_servers	F5 refreshes the server list, wired in game/interface/startup_menu.rs
 JoinMultiplayerScreen.join	port	crates/horizon-client/src/multiplayer.rs::Screen::click	returns Outcome::Connect for the selected server, LAN game or friend invite
 JoinMultiplayerScreen.onSelectedChange	port	crates/horizon-client/src/multiplayer.rs::Screen::buttons	Join enabled with a selection; Edit and Delete only for a saved server
@@ -36,7 +36,7 @@ ServerSelectionList.refreshEntries	port	crates/horizon-client/src/multiplayer.rs
 ServerSelectionList.updateOnlineServers	inline	crates/horizon-client/src/multiplayer.rs::rows	no separate list to refresh; rows are rebuilt from the saved servers
 ServerSelectionList.updateNetworkServers	inline	crates/horizon-client/src/multiplayer.rs::rows	LAN games are read each frame in rows; one found since the last call narrates multiplayer.lan.server_found with its getServerNarration (Screen::lan_found_narrations)
 ServerSelectionList.LANHeader.extractContent	port	crates/horizon-client/src/multiplayer.rs::Screen::draw	scanning label and loading dots drawn in the list
-ServerSelectionList.NetworkServerEntry.extractContent	port	crates/horizon-client/src/multiplayer.rs::Screen::draw	gap: minor: the address is always shown, Hide Server Address (hideServerAddress) is not read; LAN World title, MOTD and address
+ServerSelectionList.NetworkServerEntry.extractContent	port	crates/horizon-client/src/multiplayer.rs::Screen::draw	the address is replaced by selectServer.hiddenAddress when hideServerAddress is on; LAN World title, MOTD and address
 ServerSelectionList.NetworkServerEntry.keyPressed	port	crates/horizon-client/src/multiplayer.rs::Screen::confirm	Enter joins the selected LAN game: the index past the saved servers picks it out of the scanner and connects to its address
 ServerSelectionList.NetworkServerEntry.join	port	crates/horizon-client/src/multiplayer.rs::Screen::click	LAN game joined by a click on its row (Row::Lan) or a second click on the selected row
 ServerSelectionList.NetworkServerEntry.matches	skip:java		selection is kept by index, so no entry identity match is needed
@@ -122,8 +122,8 @@ PackSelectionScreen.updateFilteredEntries	port	crates/horizon-client-render/src/
 PackSelectionScreen.repositionElements	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::reposition	search box and both list boxes
 PackSelectionScreen.tick	port	crates/horizon-client-render/src/options_ui.rs::OptionsUi::watch_data_packs	once a second the data pack folder is listed again when its stamp changes
 PackSelectionScreen.reload	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::populate	gap: minor: rebuilds both lists; no rescan here (see findNewPacks)
-PackSelectionScreen.copyPacks	port	crates/horizon-client/src/title.rs::Title::drop_file	gap: minor: a dropped pack is copied into the Create New World data pack folder only (datapack::copy_pack); the resource pack screen takes no drops
-PackSelectionScreen.onFilesDrop	port	crates/horizon-client/src/title.rs::Title::drop_file	a zip or pack folder dropped on the create world screen is copied into its pack folder (datapack.rs::copy_pack); the standalone pack screen takes no drops
+PackSelectionScreen.copyPacks	port	crates/horizon-client-render/src/packs/import.rs::copy_pack	gap: minor: a failed copy opens the options alert (pack.copyFailure) in place of SystemToast.onPackCopyFailure, and a pack whose copy fails partway is removed rather than left half copied
+PackSelectionScreen.onFilesDrop	port	crates/horizon-client-render/src/packs/import.rs::import_dropped	the Resource Packs and Data Packs screens ask pack.dropConfirm; forbidden links open the pack symlink warning and copy nothing, entries that are not packs are named in pack.dropRejected (OptionsUi::show_drop_outcome)
 PackSelectionScreen.getPackIcon	port	crates/horizon-client-render/src/pack_screen.rs::load_icon	icons decoded once into PackInfo.icon, then bound as textures (icon_texture)
 PackSelectionScreen.Watcher	home	crates/horizon-client-render/src/datapack.rs,crates/horizon-client-render/src/options_ui.rs	polling instead of a WatchService: the folder is stamped once a second by `folder_stamp` (`OptionsUi::watch_data_packs`) and a changed stamp re-lists the packs
 TransferableSelectionList.keyPressed	missing		minor: no keyboard entry navigation: keys reach only the search box (type_text, shortcut, erase), not a selected pack
