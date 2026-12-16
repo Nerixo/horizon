@@ -350,7 +350,7 @@ fn render(
         size,
         window,
         &[],
-        &mut |_, _, _, _| {},
+        &mut |_, _, _, _, _| {},
     );
     encoder.copy_texture_to_buffer(
         screen.texture().as_image_copy(),
@@ -418,7 +418,7 @@ fn frame(hud: &HudBatch) -> Frame<'_> {
         outline: Vec::new(),
         outline_after_terrain: false,
         outline_high_contrast: false,
-        pvp: Default::default(),
+        look: Default::default(),
         debug_lines: &[],
         debug_lines_on_top: &[],
         debug_crosshair: &[],

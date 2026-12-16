@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -223,6 +224,11 @@ if __name__ == "__main__":
 
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+# The bash on PATH, as tests/test_pr_ready.py resolves it (#5383, #16860): a bare "bash" on Windows can be
+# WSL's stub (System32 or a WindowsApps alias), which has none of the host's paths; Git Bash runs POSIX.
+BASH = shutil.which("bash")
+POSIX_BASH = BASH is not None and not (
+    os.name == "nt" and os.path.basename(os.path.dirname(os.path.normcase(BASH))) in ("system32", "windowsapps"))
 
 
 class FirstNightlyTests(unittest.TestCase):
@@ -862,6 +868,32 @@ class SdkPairTests(unittest.TestCase):
             self.assertEqual(nightly.previous_calls(build), b"reconstructed")
             reconstruct.assert_called_once_with(build)
 
+    def test_sdk_previous_stdout_is_only_the_build_and_reconstruction_diagnostics_stay_on_stderr(self):
+        build = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(nightly, "previous_sdk", return_value=build), \
+                mock.patch.object(nightly, "released", return_value=b"surface"), \
+                mock.patch.object(nightly, "previous_calls", side_effect=lambda _: print(
+                    "reconstructing calls", file=sys.stderr) or b"calls"), \
+                mock.patch.object(sys, "argv", ["nightly.py", "sdk-previous", "c" * 40,
+                                                 str(Path(folder) / "surface.json"), str(Path(folder) / "calls.json")]), \
+                contextlib.redirect_stdout(stdout := io.StringIO()), \
+                contextlib.redirect_stderr(stderr := io.StringIO()):
+            nightly.main()
+        self.assertEqual(stdout.getvalue(), build + "\n")
+        self.assertEqual(stderr.getvalue(), "reconstructing calls\n")
+
+    def test_legacy_reconstruction_sends_tool_output_to_stderr(self):
+        def run_tool(command, **kwargs):
+            if command[0] == "cargo":
+                Path(command[-1]).write_bytes(b"calls")
+
+        with mock.patch.object(nightly.subprocess, "run", side_effect=run_tool) as run:
+            nightly.reconstruct_calls("f1bb66f353cf67f2aa4665293fc75c8d91186fc7")
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list[1:]:
+            self.assertIs(call.kwargs["stdout"], sys.stderr)
+            self.assertIs(call.kwargs["stderr"], sys.stderr)
     def test_fork_pick_refuses_explicit_prs_ignores_saved_prs_and_upstream_keeps_both(self):
         main = nightly.Ref("main", "a" * 40, T)
         saved = [{"number": 17, "head": "b" * 40}]
@@ -1117,14 +1149,22 @@ class PrebuiltGameBaseTests(unittest.TestCase):
         for step in (s for s in steps if "run" in s):
             env = {**os.environ, **self.GIT, "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "horizon-rust/horizon",
                    **{key: values[key] for key in step["env"]}}
-            # By its PATH entry: on Windows a bare "bash" can start WSL's, which drops the environment.
-            done = subprocess.run([shutil.which("bash"), "-c", step["run"]], cwd=folder / step["working-directory"],
+            # The steps call nested `bash tools/ci/...` and `python3` as a runner resolves them; on
+            # Windows both names can be stubs (WSL, the Store), so the harness bash's folder and a
+            # folder holding a python3 copy of the base interpreter (not a venv redirector) go first.
+            harness = folder / "harness-bin"
+            harness.mkdir(exist_ok=True)
+            if os.name == "nt":
+                shutil.copy(getattr(sys, "base_executable", sys.executable), harness / "python3.exe")
+            env["PATH"] = os.pathsep.join([str(harness), str(Path(BASH).parent), env["PATH"]])
+            done = subprocess.run([BASH, "-c", step["run"]], cwd=folder / step["working-directory"],
                                   env=env, capture_output=True, text=True)
             text += done.stdout + done.stderr
             if done.returncode:
                 break
         return done.returncode, text, [line for line in output.read_text().splitlines() if line]
 
+    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
     def test_the_source_job_takes_main_or_a_dry_run_branch_marked_off_main(self):
         with tempfile.TemporaryDirectory() as temp:
             folder, shas = self.workspace(Path(temp))
@@ -1139,6 +1179,7 @@ class PrebuiltGameBaseTests(unittest.TestCase):
             self.assertEqual(code, 0, text)
             self.assertEqual(outputs, [f"commit={shas['main']}", "publish=true"])
 
+    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
     def test_the_source_job_refuses_everything_else_before_it_writes_an_output(self):
         with tempfile.TemporaryDirectory() as temp:
             folder, shas = self.workspace(Path(temp))
@@ -1169,6 +1210,7 @@ class PrebuiltGameBaseTests(unittest.TestCase):
                         self.assertRegex(text, why)
                     self.assertEqual(outputs, [])
 
+    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
     def test_a_candidate_that_brings_its_own_judge_and_symlinks_is_judged_by_mains(self):
         with tempfile.TemporaryDirectory() as temp:
             folder, shas = self.workspace(Path(temp))

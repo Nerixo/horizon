@@ -738,7 +738,7 @@ pub fn render_pack(
         [SIZE; 2],
         [SIZE; 2],
         &[],
-        &mut |_, _, _, _| {},
+        &mut |_, _, _, _, _| {},
     );
     let (color, read) = (screen.texture(), SIZE * 4);
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -809,7 +809,7 @@ fn probe_frame(hud: &HudBatch) -> super::Frame<'_> {
         outline: Vec::new(),
         outline_after_terrain: false,
         outline_high_contrast: false,
-        pvp: Default::default(),
+        look: Default::default(),
         debug_lines: &[],
         debug_lines_on_top: &[],
         debug_crosshair: &[],

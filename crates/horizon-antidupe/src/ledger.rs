@@ -125,7 +125,8 @@ pub(crate) type VehicleCounts = BTreeMap<u128, WatchedCounts>;
 pub(crate) struct SealedState {
     pub(crate) ids: HashSet<u64>,
     pub(crate) sealed: bool,
-    pub(crate) watched: Option<WatchedCounts>,
+    /// Shared with every other place whose totals are the same zeros ([`State::share`]).
+    pub(crate) watched: Option<Arc<WatchedCounts>>,
     pub(crate) vehicles: VehicleCounts,
 }
 
@@ -154,6 +155,8 @@ pub(crate) struct State {
     pub(crate) sealed_places: crate::shards::Shards<PlaceKey, SealedState>,
     pub(crate) pending_collisions: HashMap<u64, Vec<PendingCollision>>,
     candidates: HashMap<PlaceKey, HashSet<u64>>,
+    /// The all-zero watched totals in use, one map each: see [`State::share`].
+    zero_counts: Vec<Arc<WatchedCounts>>,
 }
 
 impl State {
@@ -173,7 +176,23 @@ impl State {
             sealed_places: crate::shards::Shards::new(),
             pending_collisions: HashMap::new(),
             candidates: HashMap::new(),
+            zero_counts: Vec::new(),
         }
+    }
+
+    /// `counts`, or the equal map already in use when every total is zero. A seal records a zero
+    /// for each watched item it covered, so nearly every chunk a server saves has the same zeros:
+    /// one map for them all instead of one per chunk. Totals with a stack in them stay their own,
+    /// so the zeros kept are one map per watched list ever configured.
+    pub(crate) fn share(&mut self, counts: Arc<WatchedCounts>) -> Arc<WatchedCounts> {
+        if counts.values().any(|&total| total != 0) {
+            return counts;
+        }
+        if let Some(shared) = self.zero_counts.iter().find(|shared| **shared == counts) {
+            return shared.clone();
+        }
+        self.zero_counts.push(counts.clone());
+        counts
     }
 
     pub(crate) fn for_checkpoint(&self) -> Self {
@@ -314,12 +333,13 @@ impl State {
                 if ids.is_empty() && watched.is_none() {
                     self.sealed_places.remove(place);
                 } else {
+                    let watched = watched.clone().map(|counts| self.share(counts));
                     self.sealed_places.insert(
                         place.clone(),
                         SealedState {
                             ids: ids.clone(),
                             sealed: false,
-                            watched: watched.clone(),
+                            watched,
                             vehicles: vehicles.clone(),
                         },
                     );
@@ -445,6 +465,10 @@ struct Inner {
     hold_limit_reached: bool,
     alert_tick: u64,
     reported: HashSet<(u8, u64, Arc<str>, String)>,
+    /// `(id, item, home, post_crash)` of unknown previously observed IDs already reported at
+    /// that home in this process (capped at `MAX_HELD`; restarts re-alert once by design):
+    /// re-censusing the same stack is the same finding, not a new resurrection at every sweep.
+    unknown_reported: HashSet<(u64, Arc<str>, LocationKey, bool)>,
     // Only outstanding reservations can introduce an ID below the observed high-water mark.
     reserved: BTreeMap<u64, u64>,
     stopped: bool,
@@ -523,6 +547,31 @@ impl Ledger {
 }
 
 impl Ledger {
+    #[cfg(test)]
+    pub(crate) fn synthetic_missing_snapshot(&self, count: u64) -> (usize, usize) {
+        let mut inner = self.inner.lock().unwrap();
+        for seq in 1..=count {
+            inner.state.set_active(
+                StackId::new(0, seq).raw(),
+                ActiveEntry {
+                    item: "minecraft:totem_of_undying".into(),
+                    count: 1,
+                    home: LocationKey::PlayerSlot(1, 0),
+                    place: PlaceKey::Player(1),
+                    parent: 0,
+                    missing_since_tick: Some(0),
+                },
+            );
+        }
+        inner.last_tick = LOST_AFTER;
+        inner.retire_lost();
+        let snapshot = inner.state.for_checkpoint();
+        let active = snapshot.active.len();
+        let terminal = snapshot.terminal.len();
+        inner.stopped = true;
+        (active, terminal)
+    }
+
     pub(crate) fn open(config: Config, world: &Path) -> io::Result<Self> {
         let dir = world.join("horizon-antidupe");
         // Before the open writes anything: the files as the last shutdown left them, and the
@@ -625,6 +674,7 @@ impl Ledger {
                 mod_copies: config.mod_copies,
                 alert_tick: 0,
                 reported: HashSet::new(),
+                unknown_reported: HashSet::new(),
                 reserved: BTreeMap::new(),
                 stopped: false,
             }),
@@ -707,9 +757,9 @@ const MAX_HELD: usize = 65_536;
 /// `the_pending_bound_holds_many_saves_of_the_worlds_scale`).
 pub(crate) const MAX_PENDING_BYTES: usize = 64 << 20;
 
-/// An hour of ticks: how long an ID an entity held may go unseen by every save before
-/// [`Inner::retire_lost`] retires it. A mob or an item that went on living is in some chunk, and
-/// that chunk's save shows it within an autosave or two.
+/// An hour of ticks: how long an ID may go unseen by every save before [`Inner::retire_lost`]
+/// retires it. A live stack remains in a saved holder, and that holder's save shows it within an
+/// autosave or two.
 pub(crate) const LOST_AFTER: u64 = 72_000;
 
 impl Inner {
@@ -1262,15 +1312,21 @@ impl Inner {
             Ok(true) => {}
             Ok(false) => {
                 if !resurrected {
-                    self.hold_live(tick, records, id, by_crash);
-                    self.alert_with_recovery(
-                        tick,
-                        AlertKind::Resurrection,
-                        id,
-                        stack.item.clone(),
-                        (actor, by_crash),
-                        format!("{loc:?} contains an unknown previously observed ID"),
-                    );
+                    let key = (id, stack.item.clone(), loc, by_crash);
+                    if !self.unknown_reported.contains(&key) {
+                        if self.unknown_reported.len() < MAX_HELD {
+                            self.unknown_reported.insert(key);
+                        }
+                        self.hold_live(tick, records, id, by_crash);
+                        self.alert_with_recovery(
+                            tick,
+                            AlertKind::Resurrection,
+                            id,
+                            stack.item.clone(),
+                            (actor, by_crash),
+                            format!("{loc:?} contains an unknown previously observed ID"),
+                        );
+                    }
                 }
                 if !rollback {
                     return;
@@ -1426,22 +1482,19 @@ impl Inner {
         self.stopped = shutdown;
     }
 
-    /// Retires the IDs an entity held (a mob's gear, an item on the ground) that its chunk's save
-    /// stopped showing [`LOST_AFTER`] ticks ago, and that no place has shown since. A mob that dies
-    /// without dropping its gear, or despawns, takes it with it and reports nothing: on the live
-    /// store of 2026-12-07, 106,437 of the 107,513 missing IDs were such gear (bows, golden swords,
-    /// crossbows, golden armour), kept active for good. An ID one comes back with later is a
-    /// Resurrection, as for any other ended ID.
+    /// Retires IDs whose last confirmed home stopped showing them [`LOST_AFTER`] ticks ago and
+    /// that no place has shown since. An ID that comes back later is a Resurrection, as for any
+    /// other ended ID.
     fn retire_lost(&mut self) {
         let now = self.last_tick;
         let lost: Vec<u64> = (self.state.active.iter())
             .filter(|(_, entry)| {
-                matches!(entry.home, LocationKey::Entity(..))
-                    && matches!(entry.place, PlaceKey::EntityChunk(..) | PlaceKey::Entity(_))
-                    && entry.missed()
-                    && entry
-                        .missing_since_tick
-                        .is_some_and(|since| now.saturating_sub(since) >= LOST_AFTER)
+                entry.missed()
+                    // Ticks count from 0 in each process: a miss ahead of the clock is an
+                    // earlier run's, missing at least since this one began.
+                    && entry.missing_since_tick.is_some_and(|since| {
+                        now.checked_sub(since).unwrap_or(now) >= LOST_AFTER
+                    })
             })
             .map(|(&id, _)| id)
             .collect();
@@ -1453,7 +1506,7 @@ impl Inner {
             self.record(now, &mut records, RecordKind::Retire { id });
         }
         log::info!(
-            "anti-dupe: retired {} IDs no save has shown an entity holding for an hour",
+            "anti-dupe: retired {} IDs no save has shown holding for an hour",
             lost.len()
         );
         self.retired_lost += lost.len() as u64;
@@ -1904,7 +1957,7 @@ impl Sink for Ledger {
                 ));
                 if inner.retired_lost > 0 {
                     lines.push(format!(
-                        "retired {} IDs no save showed an entity holding for an hour",
+                        "retired {} IDs no save showed holding for an hour",
                         inner.retired_lost
                     ));
                 }
@@ -2219,7 +2272,7 @@ impl Ledger {
                 c.held,
                 matches!(place, PlaceKey::Player(_) | PlaceKey::EntityChunk(..)),
             );
-            (Some(counts), vehicles)
+            (Some(Arc::new(counts)), vehicles)
         };
         if matches!(c.pass, Pass::Load)
             && let Some(counts) = &watched

@@ -256,7 +256,7 @@ impl Fixture {
     }
 
     pub(super) fn render(&self, post: &mut PackPost, size: [u32; 2]) -> Vec<[u8; 4]> {
-        self.render_with_terrain(post, size, &mut |_, _, _, _| {})
+        self.render_with_terrain(post, size, &mut |_, _, _, _, _| {})
     }
 
     /// `render`, with `terrain` drawing the game's terrain lists.
@@ -469,7 +469,7 @@ fn fixture_frame(hud: &HudBatch) -> Frame<'_> {
         outline: Vec::new(),
         outline_after_terrain: false,
         outline_high_contrast: false,
-        pvp: Default::default(),
+        look: Default::default(),
         debug_lines: &[],
         debug_lines_on_top: &[],
         debug_crosshair: &[],
