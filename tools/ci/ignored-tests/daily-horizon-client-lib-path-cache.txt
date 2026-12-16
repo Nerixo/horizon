@@ -1,0 +1,3 @@
+# The mob finder's shared block classifications: the level-keyed cache and the flying fence exception (need prepared data).
+horizon-client-lib mobs::path::tests::the_flying_fence_exception_is_computed_and_never_cached lib daily resources
+horizon-client-lib mobs::path::tests::two_levels_sharing_a_clock_never_share_static_classifications lib daily resources

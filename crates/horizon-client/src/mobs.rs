@@ -3344,6 +3344,30 @@ pub struct PendingPushes {
     list: Vec<(u32, Vec3)>,
     by_mob: crate::fast_hash::FxHashMap<u32, Vec<Vec3>>,
 }
+thread_local! {
+    /// Spare per-mob push lists: a dense crowd gives one to every mob every tick,
+    /// and each was a fresh allocation before.
+    static PUSH_LISTS: std::cell::RefCell<Vec<Vec<Vec3>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+/// A push list from this thread's spare.
+fn push_list() -> Vec<Vec3> {
+    PUSH_LISTS
+        .try_with(|pool| pool.borrow_mut().pop())
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+/// Keep `list` for the next [`push_list`], empty.
+fn give_push_list(mut list: Vec<Vec3>) {
+    list.clear();
+    let _ = PUSH_LISTS.try_with(|pool| {
+        let mut pool = pool.borrow_mut();
+        if pool.len() < 64 {
+            pool.push(list);
+        }
+    });
+}
 impl PendingPushes {
     /// `other`'s pushes after these, each mob's in their order.
     pub fn append(&mut self, other: PendingPushes) {
@@ -3378,9 +3402,9 @@ impl PendingPushes {
         }
         // Older pushes first, so each mob's stay in order.
         for (id, v) in self.list.drain(..) {
-            self.by_mob.entry(id).or_default().push(v);
+            self.by_mob.entry(id).or_insert_with(push_list).push(v);
         }
-        self.by_mob.entry(id).or_default().push(v);
+        self.by_mob.entry(id).or_insert_with(push_list).push(v);
     }
 }
 #[cfg(test)]
@@ -4090,7 +4114,10 @@ impl<'a> Teams<'a> {
     pub fn of(&self, who: Who) -> Option<&'a crate::scoreboard::Team> {
         match who {
             Who::Player => self.player,
-            Who::Mob(id) => self.mobs.get(&id).copied(),
+            // No mob holds a team (the ordinary level): the empty map's lookup
+            // would still hash the id, once per push target of every mob.
+            Who::Mob(id) if !self.mobs.is_empty() => self.mobs.get(&id).copied(),
+            Who::Mob(_) => None,
         }
     }
 }
@@ -8132,9 +8159,12 @@ pub fn apply_mob_pushes(m: &mut Mob, pending: &mut PendingPushes) {
         });
     }
     if !pending.by_mob.is_empty()
-        && let Some(pushes) = pending.by_mob.remove(&m.id)
+        && let Some(mut pushes) = pending.by_mob.remove(&m.id)
     {
-        pushes.into_iter().for_each(add);
+        for v in pushes.drain(..) {
+            add(v);
+        }
+        give_push_list(pushes);
     }
 }
 #[cfg(test)]

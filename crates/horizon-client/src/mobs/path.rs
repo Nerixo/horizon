@@ -488,6 +488,14 @@ pub struct FinderBuffers {
     pub types: FxHashMap<(i32, i32, i32), PathType>,
     pub statics: std::cell::RefCell<FxHashMap<(i32, i32, i32), PathType>>,
     pub collisions: FxHashMap<[u64; 6], bool>,
+    /// What `statics` was filled for: the level's identity, revision and tick,
+    /// and the evaluator. A query that agrees keeps the last one's
+    /// classifications: a crowd's searches ask the same positions, and
+    /// classifying one is the search's dearest step. The level's id leads the
+    /// key, so two levels whose revision and clock agree (a parked level's do,
+    /// and every level's clock advances together) never share a worker
+    /// thread's map.
+    pub statics_for: std::cell::Cell<Option<(u32, u64, i64, Evaluator)>>,
 }
 
 impl FinderBuffers {
@@ -499,15 +507,16 @@ impl FinderBuffers {
             types: FxHashMap::default(),
             statics: std::cell::RefCell::new(FxHashMap::default()),
             collisions: FxHashMap::default(),
+            statics_for: std::cell::Cell::new(None),
         }
     }
 
+    /// The per-query maps: `statics` stays, keyed by [`Self::statics_for`].
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.index.clear();
         self.heap.clear();
         self.types.clear();
-        self.statics.borrow_mut().clear();
         self.collisions.clear();
     }
 }
@@ -555,7 +564,6 @@ impl<'a, 'w> Drop for Finder<'a, 'w> {
                 self.index.clear();
                 self.heap.clear();
                 self.types.clear();
-                self.statics.borrow_mut().clear();
                 self.collisions.clear();
                 buf.nodes = std::mem::take(&mut self.nodes);
                 buf.index = std::mem::take(&mut self.index);
@@ -641,6 +649,11 @@ impl<'a, 'w> Finder<'a, 'w> {
     pub fn new(w: &'a MobWorld<'w>, mob: &'a PathMob, eval: Evaluator) -> Self {
         let (nodes, index, heap, types, statics, collisions) = TLS_BUFFERS.with(|cell| {
             if let Ok(mut buf) = cell.try_borrow_mut() {
+                let key = (w.world.level_id, w.world.revision, w.game_time, eval);
+                if buf.statics_for.get() != Some(key) {
+                    buf.statics.borrow_mut().clear();
+                    buf.statics_for.set(Some(key));
+                }
                 buf.clear();
                 (
                     std::mem::take(&mut buf.nodes),
@@ -795,12 +808,25 @@ impl<'a, 'w> Finder<'a, 'w> {
     /// The world doesn't change during a query, so each position's type is
     /// worked out once.
     fn path_type(&self, x: i32, y: i32, z: i32) -> PathType {
-        if let Some(t) = self.statics.borrow().get(&(x, y, z)) {
+        let shared = self.statics_shareable(x, y, z);
+        if shared && let Some(t) = self.statics.borrow().get(&(x, y, z)) {
             return *t;
         }
         let t = self.compute_path_type(x, y, z);
-        self.statics.borrow_mut().insert((x, y, z), t);
+        if shared {
+            self.statics.borrow_mut().insert((x, y, z), t);
+        }
         t
+    }
+    /// Whether every mob's search classifies `(x, y, z)` alike, so the answer
+    /// another query left holds here: no creaking home bounds it, no mod hook
+    /// answers it, and it is not the flying fence exception at the mob's own
+    /// block (`FlyNodeEvaluator.getPathType` keeps a fence under the mob open).
+    fn statics_shareable(&self, x: i32, y: i32, z: i32) -> bool {
+        self.mob.home.is_none()
+            && self.w.mob_hooks.is_none()
+            && !(matches!(self.eval, Evaluator::Fly)
+                && [x, y.saturating_sub(1), z] == self.mob.block_position())
     }
     fn compute_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
         if self.beyond_home(x, y, z) {
@@ -2891,6 +2917,164 @@ mod tests {
                 let mob = test_path_mob(Vec3::new(8.5, 65.0, 8.5), 0.6, 1.8);
                 let finder = Finder::new(w, &mob, Evaluator::Walk);
                 assert_eq!(finder.walk_path_type(8, 65, 8), PathType::Walkable);
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla resources are needed for this daily test"
+        );
+    }
+
+    /// The finder's shared block classifications are keyed by the level too: a
+    /// helper thread that served one level and then another whose revision and
+    /// clock agree (a fresh level's do) must answer the second level's query
+    /// from its own blocks, not the first level's classifications it left.
+    #[test]
+    #[ignore = "daily"]
+    fn two_levels_sharing_a_clock_never_share_static_classifications() {
+        let mut answers = Vec::new();
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                for cx in -1..=0 {
+                    for cz in -1..=0 {
+                        world
+                            .chunks
+                            .insert((cx, cz), std::sync::Arc::new(Chunk::empty(cx, cz)));
+                    }
+                }
+                let water = registry.default_state("minecraft:water").unwrap();
+                world.set(1, 65, 1, water).unwrap();
+            },
+            |w, _| {
+                let mob = test_path_mob(Vec3::new(1.5, 65.0, 1.5), 0.6, 1.8);
+                let finder = Finder::new(w, &mob, Evaluator::Walk);
+                let answer = finder.path_type_at(1, 65, 1);
+                assert!(
+                    finder.statics.borrow().contains_key(&(1, 65, 1)),
+                    "this level's answer was cached for its next query"
+                );
+                answers.push((answer, w.world.level_id, w.world.revision, w.game_time));
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla resources are needed for this daily test"
+        );
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                for cx in -1..=0 {
+                    for cz in -1..=0 {
+                        world
+                            .chunks
+                            .insert((cx, cz), std::sync::Arc::new(Chunk::empty(cx, cz)));
+                    }
+                }
+                let fence = registry.default_state("minecraft:oak_fence").unwrap();
+                world.set(1, 65, 1, fence).unwrap();
+            },
+            |w, _| {
+                let (_, first_id, first_rev, first_time) = answers[0];
+                assert_ne!(
+                    w.world.level_id, first_id,
+                    "each World takes its own level id"
+                );
+                assert_eq!(
+                    w.world.revision, first_rev,
+                    "both levels wrote one block, so only the level id differs"
+                );
+                assert_eq!(
+                    w.game_time, first_time,
+                    "both fresh levels' clocks read the same tick"
+                );
+                let mob = test_path_mob(Vec3::new(1.5, 65.0, 1.5), 0.6, 1.8);
+                let finder = Finder::new(w, &mob, Evaluator::Walk);
+                assert!(
+                    finder.statics.borrow().is_empty(),
+                    "the other level's classifications were dropped with the level id"
+                );
+                let answer = finder.path_type_at(1, 65, 1);
+                answers.push((answer, w.world.level_id, w.world.revision, w.game_time));
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla resources are needed for this daily test"
+        );
+        assert_eq!(
+            answers[0].0,
+            PathType::Water,
+            "the level holding water answers water"
+        );
+        assert_eq!(
+            answers[1].0,
+            PathType::Fence,
+            "the level holding a fence answers fence, not the water the last level cached"
+        );
+    }
+
+    /// `FlyNodeEvaluator.getPathType` keeps a fence under the flying mob's own
+    /// block open. That answer belongs to the mob that asked (its own block), so
+    /// it is never stored for others and never read from what another mob left.
+    #[test]
+    #[ignore = "daily"]
+    fn the_flying_fence_exception_is_computed_and_never_cached() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                for cx in -1..=0 {
+                    for cz in -1..=0 {
+                        world
+                            .chunks
+                            .insert((cx, cz), std::sync::Arc::new(Chunk::empty(cx, cz)));
+                    }
+                }
+                let fence = registry.default_state("minecraft:oak_fence").unwrap();
+                world.set(0, 64, 0, fence).unwrap();
+            },
+            |w, _| {
+                let in_fence = test_path_mob(Vec3::new(0.5, 64.5, 0.5), 0.6, 1.8);
+                let elsewhere = test_path_mob(Vec3::new(5.5, 64.5, 5.5), 0.6, 1.8);
+                // The mob whose own block is the fence: Open, and it stores nothing.
+                let finder = Finder::new(w, &in_fence, Evaluator::Fly);
+                assert_eq!(
+                    finder.path_type_at(0, 65, 0),
+                    PathType::Open,
+                    "a fence under the flying mob's own block stays open"
+                );
+                assert!(
+                    !finder.statics.borrow().contains_key(&(0, 65, 0)),
+                    "the mob's own answer is not stored for others"
+                );
+                drop(finder);
+                // Another mob gets the real fence, stored as the shared answer.
+                let finder = Finder::new(w, &elsewhere, Evaluator::Fly);
+                assert_eq!(
+                    finder.path_type_at(0, 65, 0),
+                    PathType::Fence,
+                    "a mob not standing in the fence sees the fence"
+                );
+                assert!(
+                    finder.statics.borrow().contains_key(&(0, 65, 0)),
+                    "a shareable answer is cached for the next query"
+                );
+                drop(finder);
+                // The first mob back: its own Open, not the cached Fence.
+                let finder = Finder::new(w, &in_fence, Evaluator::Fly);
+                assert_eq!(
+                    finder.path_type_at(0, 65, 0),
+                    PathType::Open,
+                    "the exception reads nothing another mob cached either"
+                );
+                drop(finder);
+                // And a mob that shares finds the cached fence unchanged.
+                let finder = Finder::new(w, &elsewhere, Evaluator::Fly);
+                assert_eq!(
+                    finder.path_type_at(0, 65, 0),
+                    PathType::Fence,
+                    "the shared answer holds for the next query of this level"
+                );
             },
         );
         assert!(

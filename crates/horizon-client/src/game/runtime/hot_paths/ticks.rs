@@ -33,6 +33,18 @@ impl Game<'_> {
                 self.hot_tick_region(recorder, name, ticks, ticks * count, true)?;
             }
         }
+        // The flying swarm: the same count in one small volume, so the cost per mob
+        // grows with the crowd's density, as a flock of birds, bees or butterflies does.
+        for (name, count, ticks) in [
+            ("server.tick.flying_128", 128, 100),
+            ("server.tick.flying_1024", 1024, 20),
+        ] {
+            if recorder.wants(name) {
+                self.hot_level(4, 2)?;
+                let setup = self.hot_flying_mobs(count)?;
+                self.hot_swarm_region(recorder, name, ticks, ticks * count, setup)?;
+            }
+        }
         Ok(())
     }
 
@@ -63,6 +75,39 @@ impl Game<'_> {
         self.hot_tick()?;
         self.reset_entity_residency();
         Ok(())
+    }
+
+    /// `count` bees, bats and parrots at seeded places in a 16x6x16 volume in the air, each
+    /// with its own seeded random: a swarm of small flying mobs, all in each other's push
+    /// range, as a bird, bee or butterfly mod adds. Returns where they were summoned: the
+    /// pushes of a crowd this dense move them along different paths every run, so that is
+    /// what two runs share.
+    pub(super) fn hot_flying_mobs(
+        &mut self,
+        count: u64,
+    ) -> Result<(Vec<[u64; 3]>, Vec<((i32, i32, i32), u32)>)> {
+        let mut places = LegacyRandom::new(20261213);
+        for index in 0..count {
+            let kind = ["bee", "bat", "parrot"][index as usize % 3];
+            let x = places.next_int_bound(16)? - 8;
+            let z = places.next_int_bound(16)? - 8;
+            let y = FLOOR + 3 + places.next_int_bound(6)?;
+            self.hot_command(&format!("summon minecraft:{kind} {x}.5 {y}.5 {z}.5"))?;
+        }
+        let mut seed = 0;
+        self.mobs.for_each_mut(|mob| {
+            seed += 1;
+            mob.random = horizon_core::random::EntityRandom::own(LegacyRandom::new(seed));
+        });
+        if self.mobs.len() as u64 != count {
+            return Err(format!("{} of {count} flying mobs were summoned", self.mobs.len()).into());
+        }
+        let setup = self.hot_level_state();
+        // The summoned mobs join the level as its next tick opens. A level that opened has
+        // bound its entities to its holders; this one does it here.
+        self.hot_tick()?;
+        self.reset_entity_residency();
+        Ok(setup)
     }
 
     /// `count` hoppers in rows of 16, each holding 32 cobblestone and facing the next; a row's
@@ -116,6 +161,44 @@ impl Game<'_> {
         failed?;
         // Mobs that stand still or hoppers that hand nothing on would measure an idle level.
         if changes && !changed {
+            return Err(format!("{name}: the ticks changed nothing").into());
+        }
+        Ok(())
+    }
+
+    /// [`Self::hot_tick_region`] for a swarm: the same warm-up, measured ticks and check
+    /// that they moved something, but the checksum is `setup` (where every mob was
+    /// summoned) with what the ticks left. The pushes of a crowd in one small volume move
+    /// its mobs along different paths every run, so where they end up would give two runs
+    /// of one build different checksums, and no series could form.
+    fn hot_swarm_region(
+        &mut self,
+        recorder: &mut Recorder,
+        name: &str,
+        ticks: u64,
+        operations: u64,
+        setup: (Vec<[u64; 3]>, Vec<((i32, i32, i32), u32)>),
+    ) -> Result<()> {
+        for _ in 0..WARMUP {
+            self.hot_tick()?;
+        }
+        let before = self.hot_level_state();
+        let mut failed = Ok(());
+        let mut changed = false;
+        recorder.measure(name, operations, || {
+            for _ in 0..ticks {
+                if let Err(error) = self.hot_tick() {
+                    failed = Err(error);
+                    break;
+                }
+            }
+            let after = self.hot_level_state();
+            changed = after != before;
+            (setup, after.0.len(), after.1)
+        })?;
+        failed?;
+        // Mobs that stand still would measure an idle level.
+        if !changed {
             return Err(format!("{name}: the ticks changed nothing").into());
         }
         Ok(())

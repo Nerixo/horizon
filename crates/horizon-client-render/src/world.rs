@@ -128,6 +128,12 @@ pub struct World {
     /// For a region's world: the level's `revision` when it was lent, so that what the region wrote adds to the
     /// level's count on its way back instead of hiding behind another region's.
     pub lent_revision: u64,
+    /// This level's identity within the process: every `World::new` takes the
+    /// next number. A level keeps its id while parked, and a new level never
+    /// reuses one, so nothing that keys a per-level cache by it (the mob
+    /// finder's shared block classifications) can mistake one level's world
+    /// for another's, however their revisions and clocks line up.
+    pub level_id: u32,
     pub health_rules: HealthRules,
     pub air: BlockStateId,
     /// Sections whose geometry changed and need remeshing.
@@ -345,6 +351,10 @@ impl Weather {
         }
     }
 }
+/// The process-wide counter behind [`World::level_id`]: one number per
+/// `World::new`, never reused.
+static NEXT_LEVEL_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 impl World {
     /// Install loaded instances, retiring an existing column's block entities even
     /// when the new payload omits their positions. Initial loads need no world scan.
@@ -405,6 +415,7 @@ impl World {
             random: LevelRandom::for_level(LegacyRandom::new(seed)),
             revision: 0,
             lent_revision: 0,
+            level_id: NEXT_LEVEL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             health_rules: HealthRules::default(),
             air,
             fast_lava: false,

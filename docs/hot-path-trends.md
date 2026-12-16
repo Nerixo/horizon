@@ -15,6 +15,7 @@ is divided by the workload's operations.
 |---|---|---|
 | `server.tick.empty` | the level's tick with nothing in it | a tick |
 | `server.tick.mobs_128`, `mobs_2048` | the level's tick over cows, sheep, pigs and chickens on a stone floor | a mob's tick |
+| `server.tick.flying_128`, `flying_1024` | the level's tick over bees, bats and parrots in the air, a swarm packed into a 16x6x16 volume | a mob's tick |
 | `server.tick.hoppers_128`, `hoppers_2048` | the level's tick over rows of hoppers that hand items on | a hopper's tick |
 | `command.selector_type_128` | `execute as @e[type=...] run data get entity @s Health`, parsed and run, 128 mobs | a command |
 | `command.selector_nearest_128` | `execute at @e[type=...,sort=nearest,limit=4,distance=..48] if block ...` | a command |
@@ -26,6 +27,10 @@ is divided by the workload's operations.
 
 The two sizes of the tick workloads show a cost that grows faster than the count: the cost per mob or hopper at
 2,048 against 128.
+
+The flying workloads' checksum is where every mob was summoned, with what the ticks left of the level: the pushes
+of a crowd in one small volume move its mobs along different paths every run, so where they end up would give two
+runs of one build different checksums. A change to how the swarm is built still starts a new series.
 
 Three metrics per workload:
 
