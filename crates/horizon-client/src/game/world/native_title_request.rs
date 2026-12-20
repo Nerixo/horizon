@@ -87,7 +87,8 @@ impl Game<'_> {
 
     /// A title screen is up (the main page or any other) with no world and no in-game screen over it.
     fn on_title_screen(&self) -> bool {
-        self.title.is_some() && self.screen == Screen::Playing
+        self.title.is_some()
+            && (self.screen == Screen::Playing || self.title_replacement_up())
     }
 
     /// Whether `request` may still run where the title is: `MainPage` from any title screen, the rest on the main page.
@@ -125,9 +126,6 @@ impl Game<'_> {
         }
         let request = match request {
             PendingTitleRequest::OptionsPage(page) => {
-                if let Some(title) = self.title.as_mut() {
-                    title.discard_title_fade();
-                }
                 self.open_options_at(true, page);
                 return Ok(());
             }
@@ -150,14 +148,8 @@ impl Game<'_> {
                 None
             }
             TitleRequest::Connect(address) => title.direct_join(&address),
-            TitleRequest::Options => {
-                title.discard_title_fade();
-                Some(horizon_client::title::Action::Options)
-            }
-            TitleRequest::Mods => {
-                title.discard_title_fade();
-                Some(horizon_client::title::Action::Mods)
-            }
+            TitleRequest::Options => Some(horizon_client::title::Action::Options),
+            TitleRequest::Mods => Some(horizon_client::title::Action::Mods),
             TitleRequest::Quit => Some(horizon_client::title::Action::Quit),
             TitleRequest::MainPage => {
                 title.set_mode(horizon_client::title::Mode::Main);
