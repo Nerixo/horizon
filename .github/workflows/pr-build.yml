@@ -1,0 +1,61 @@
+name: pr game build
+
+# Builds the game, horizon-ctl and horizon-prepare of one branch on a GitHub-hosted runner and
+# uploads them, so that a small machine only runs the short in-game check. It belongs to a
+# contributor's fork; the upstream repository has its own build workflows.
+#   Push to a parity/** branch, or run by hand with a branch, tag or commit as `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        required: true
+        type: string
+  push:
+    branches: ["parity/**"]
+permissions:
+  contents: read
+concurrency:
+  group: pr-game-build-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # The runner's disk is small; crates that did not change are reused through the cache below.
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: The Rust version the repository pins
+        run: |
+          version=$(cat tools/ci/rust-version)
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+      - name: Packages to build the game
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -qq build-essential pkg-config cmake libasound2-dev libudev-dev \
+            mesa-vulkan-drivers libvulkan1 xvfb libx11-6 libxcursor1 libxrandr2 libxi6 libxinerama1 \
+            libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          key: fast
+      - name: Build the game, horizon-ctl and horizon-prepare
+        run: cargo build --locked --profile fast -p horizon-game -p horizon-prepare -p horizon-ctl
+      - name: Pack
+        run: |
+          mkdir out
+          cp target/fast/horizon-client target/fast/horizon-ctl target/fast/horizon-prepare out/
+          git rev-parse HEAD > out/commit.txt
+          (cd out && sha256sum horizon-client horizon-ctl horizon-prepare > sha256.txt)
+          tar -C out -czf game-fast.tar.gz .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: game-fast-${{ github.sha }}
+          path: game-fast.tar.gz
+          retention-days: 7
