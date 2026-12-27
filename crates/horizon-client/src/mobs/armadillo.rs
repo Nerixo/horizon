@@ -393,6 +393,7 @@ fn undead(s: Species) -> bool {
             | Species::Zoglin
             | Species::Drowned
             | Species::Husk
+            | Species::Frostbite
             | Species::ZombieNautilus
             | Species::Wither
             | Species::Phantom
@@ -937,6 +938,35 @@ mod tests {
             );
         });
         assert!(ran, "vanilla data is missing");
+    }
+
+    /// `#minecraft:undead`: `#minecraft:skeletons`, `#minecraft:zombies` (the
+    /// frostbite among them), the wither and the phantom.
+    #[test]
+    fn an_armadillo_is_scared_by_every_undead_kind() {
+        for s in [
+            Species::Skeleton,
+            Species::Stray,
+            Species::Bogged,
+            Species::WitherSkeleton,
+            Species::Parched,
+            Species::SkeletonHorse,
+            Species::Zombie,
+            Species::Husk,
+            Species::Drowned,
+            Species::Frostbite,
+            Species::ZombieVillager,
+            Species::ZombifiedPiglin,
+            Species::Zoglin,
+            Species::ZombieHorse,
+            Species::CamelHusk,
+            Species::ZombieNautilus,
+            Species::Wither,
+            Species::Phantom,
+        ] {
+            assert!(undead(s), "{s:?} is in `#minecraft:undead`");
+        }
+        assert!(!undead(Species::Creeper));
     }
 
     /// Spider eyes are armadillo food. Rolled up, the click fails; a brush
