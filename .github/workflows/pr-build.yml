@@ -15,13 +15,14 @@ on:
     branches: ["parity/**"]
 permissions:
   contents: read
-concurrency:
-  group: pr-game-build-${{ inputs.ref || github.ref }}
-  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # One build at a time per branch; a newer push cancels the older build of that branch.
+    concurrency:
+      group: pr-game-build-${{ inputs.ref || github.ref }}
+      cancel-in-progress: true
     env:
       # The runner's disk is small; crates that did not change are reused through the cache below.
       CARGO_INCREMENTAL: "0"
