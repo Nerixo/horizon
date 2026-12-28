@@ -16,6 +16,8 @@ except ImportError:
 # The vanilla names of what Horizon prints (`NAMES[side][printed] = vanilla name`).
 NAMES = {'rust': {'fact': 'class', 'BreakDoor': 'BreakDoorGoal'},
          'vanilla': {'VindicatorBreakDoorGoal': 'BreakDoorGoal'}}
+# The vanilla classes Horizon names a fact for; vanilla's other classes have no counterpart here.
+CLASSES = {'Zombie'}
 # Seat points that differ for a reason of their own, left as they are and not compared. The seat on a
 # baby mount (vanilla halves the attachment with the box, Horizon seats by another rule) is compared
 # and reported in baby-mount-seats.txt, not enforced: only a command or a mod seats a rider on a baby.
@@ -46,6 +48,56 @@ def seats(rows):
             for entity, kind, fact in rows if kind == 'seat'}
 
 
+def compare(expected, actual):
+    """Vanilla's rows against Horizon's: the problems, the number of compared facts, the baby mount
+    seat lines that differ and the vanilla mobs outside the mob table."""
+    table = {entity for entity, kind, _ in actual if kind == 'species'}
+    in_table = lambda rows: {row for row in rows if row[0] in table}
+    problems, compared = [], 0
+
+    def same(wanted, checked, what):
+        nonlocal compared
+        compared += len(wanted & checked)
+        problems.extend(f'{entity}: vanilla {what} {fact}, Horizon has neither' for entity, fact in sorted(wanted - checked))
+        problems.extend(f'{entity}: Horizon {what} {fact}, vanilla has neither' for entity, fact in sorted(checked - wanted))
+
+    kinds = lambda rows, kind: {(entity, fact) for entity, k, fact in rows if k == kind}
+    # A vanilla mob the exporter could not build has no facts left to compare: the run is incomplete.
+    problems.extend(f'{entity}: the exporter could not build the vanilla mob, its facts are missing'
+                    for entity in sorted(table) if (entity, '?') in kinds(expected, 'class'))
+    same({(entity, fact) for entity, fact in kinds(in_table(expected), 'class') if fact in CLASSES},
+         kinds(actual, 'class'), 'class')
+    same(kinds(in_table(expected), 'tag'), kinds(actual, 'tag'), 'tag')
+    same(kinds(in_table(expected), 'goal'), kinds(actual, 'goal'), 'goal')
+    same(kinds(in_table(expected), 'converts'), kinds(actual, 'converts'), 'conversion to')
+    # A tracker shakes the mob while it runs, and only a tracker does: the shiver is the conversion.
+    shivers = kinds(actual, 'shiver')
+    conversions = {(entity, fact.split('\t')[0]) for entity, fact in kinds(in_table(expected), 'converts')}
+    problems.extend(f'{entity}: vanilla converts ({which}), Horizon does not shake'
+                    for entity, which in sorted(conversions - shivers))
+    problems.extend(f'{entity}: Horizon shakes on {which}, vanilla has no such conversion'
+                    for entity, which in sorted(shivers - conversions))
+    # Seat points: compared where both sides name the seat. The seat on a baby mount is reported,
+    # not enforced; a seat Horizon does not name at all is a missing fact.
+    vanilla_seats, rust_seats = seats(expected), seats(actual)
+    baby_mounts = []
+    problems.extend(f'{entity}: Horizon names a {which} seat, vanilla has none'
+                    for entity, which in sorted(rust_seats.keys() - vanilla_seats.keys()) if entity in table)
+    for key in sorted(vanilla_seats):
+        if key[0] not in table or key in KNOWN:
+            continue
+        v, r = vanilla_seats[key], rust_seats.get(key)
+        if v is None or r is None or any(abs(a - b) > 1e-4 for a, b in zip(v, r)):
+            line = f'{key[0]}: {key[1]} seat vanilla {v}, Horizon {r}'
+            if key[1] == 'vehicle_baby':
+                baby_mounts.append(line)
+                continue
+            problems.append(line)
+        compared += 1
+    mobs = {entity for entity, fact in kinds(expected, 'class') if fact == 'Mob'}
+    return problems, compared, baby_mounts, sorted(mobs - table)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare', action='store_true')
@@ -62,50 +114,11 @@ def main():
     command = oracle_harness.build_probe(build, 'entity_type_facts_fixture')
     oracle_harness.run_logged([*command, lab.RESOURCES, vanilla, rust], build, 'rust')
     expected, actual = read(vanilla, 'vanilla'), read(rust, 'rust')
+    problems, compared, baby_mounts, outside = compare(expected, actual)
     table = {entity for entity, kind, _ in actual if kind == 'species'}
-    in_table = lambda rows: {row for row in rows if row[0] in table}
-    # The classes Horizon names a fact for; vanilla's other classes have no counterpart here.
-    named = {fact for entity, kind, fact in actual if kind == 'class'}
-    problems, compared = [], 0
-
-    def same(wanted, checked, what):
-        nonlocal compared
-        compared += len(wanted & checked)
-        problems.extend(f'{entity}: vanilla {what} {fact}, Horizon has neither' for entity, fact in sorted(wanted - checked))
-        problems.extend(f'{entity}: Horizon {what} {fact}, vanilla has neither' for entity, fact in sorted(checked - wanted))
-
-    kinds = lambda rows, kind: {(entity, fact) for entity, k, fact in rows if k == kind}
-    same({(entity, fact) for entity, fact in kinds(expected, 'class') if entity in table and fact in named},
-         kinds(actual, 'class'), 'class')
-    same(kinds(in_table(expected), 'tag'), kinds(actual, 'tag'), 'tag')
-    same(kinds(in_table(expected), 'goal'), kinds(actual, 'goal'), 'goal')
-    same(kinds(in_table(expected), 'converts'), kinds(actual, 'converts'), 'conversion to')
-    # A tracker shakes the mob while it runs, and only a tracker does: the shiver is the conversion.
-    shivers = kinds(actual, 'shiver')
-    conversions = {(entity, fact.split('\t')[0]) for entity, fact in kinds(in_table(expected), 'converts')}
-    problems.extend(f'{entity}: vanilla converts ({which}), Horizon does not shake'
-                    for entity, which in sorted(conversions - shivers))
-    problems.extend(f'{entity}: Horizon shakes on {which}, vanilla has no such conversion'
-                    for entity, which in sorted(shivers - conversions))
-    # Seat points: compared where the other side names the seat too; a baby mount's seat is reported.
-    vanilla_seats, rust_seats = seats(expected), seats(actual)
-    baby_mounts = []
-    for key in sorted(vanilla_seats):
-        if key[0] not in table or key in KNOWN or (key[1].endswith('_baby') and key not in rust_seats):
-            continue
-        v, r = vanilla_seats[key], rust_seats.get(key)
-        if v is None or r is None or any(abs(a - b) > 1e-4 for a, b in zip(v, r)):
-            line = f'{key[0]}: {key[1]} seat vanilla {v}, Horizon {r}'
-            if key[1] == 'vehicle_baby':
-                baby_mounts.append(line)
-                continue
-            problems.append(line)
-        compared += 1
     if baby_mounts:
         report = build / 'baby-mount-seats.txt'
         report.write_text('\n'.join(baby_mounts) + '\n', encoding='utf-8')
-    mobs = {entity for entity, fact in kinds(expected, 'class') if fact == 'Mob'}
-    outside = sorted(mobs - table)
     print(f'vanilla types {len({entity for entity, _, _ in expected})}, in the mob table {len(table)}, '
           f'vanilla mobs outside it {len(outside)}: {" ".join(outside)}; {compared} facts compared')
     if baby_mounts:
