@@ -3,6 +3,7 @@
 //! `getMaxZoom`), and the local player drawn as a model: in third person
 //! and in the inventory (`InventoryScreen.extractEntityInInventoryFollowsMouse`).
 use super::{Game, Screen, native_mob_draw::PlayerRender, shoulders::shoulder_variants};
+use horizon_client::mobs::renderer_facts::has_wings_layer;
 use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use horizon_client::{
     blocks::BlockFacts,
@@ -1327,28 +1328,6 @@ struct Wearer<'a> {
     crouching: bool,
 }
 
-/// The species whose renderer extends `HumanoidMobRenderer`, which adds a
-/// `WingsLayer`: `AbstractZombieRenderer`'s, `AbstractSkeletonRenderer`'s,
-/// `ZombieVillagerRenderer`, `PiglinRenderer` and `ZombifiedPiglinRenderer`.
-/// The illagers, villagers and other humanoid shapes draw no wings.
-fn has_wings_layer(species: horizon_client::mobs::Species) -> bool {
-    use horizon_client::mobs::Species;
-    matches!(
-        species,
-        Species::Zombie
-            | Species::Husk
-            | Species::Drowned
-            | Species::ZombieVillager
-            | Species::Skeleton
-            | Species::Stray
-            | Species::WitherSkeleton
-            | Species::Bogged
-            | Species::Parched
-            | Species::Piglin
-            | Species::PiglinBrute
-            | Species::ZombifiedPiglin
-    )
-}
 
 impl Game<'_> {
     /// `WingsLayer` for a player wearing `chest`.

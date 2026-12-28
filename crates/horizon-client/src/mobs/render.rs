@@ -3548,6 +3548,7 @@ fn render_visible_with_packs(
             Species::Zombie
                 | Species::Husk
                 | Species::Drowned
+                | Species::Frostbite
                 | Species::ZombieVillager
                 | Species::Skeleton
                 | Species::Stray
@@ -5390,6 +5391,7 @@ mod tests {
         mob.body_yaw = 42.0;
         for (species, anim) in [
             (Species::Zombie, super::super::Anim::Zombie),
+            (Species::Frostbite, super::super::Anim::Zombie),
             (Species::WitherSkeleton, super::super::Anim::Skeleton),
             (Species::Piglin, super::super::Anim::Piglin),
         ] {

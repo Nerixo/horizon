@@ -159,6 +159,7 @@ pub const fn supported_for_species(species: Species) -> StockLayerMask {
         Species::Zombie
         | Species::Husk
         | Species::Drowned
+        | Species::Frostbite
         | Species::ZombieVillager
         | Species::Skeleton
         | Species::Stray
