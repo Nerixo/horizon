@@ -192,9 +192,9 @@ fn a_zombies_melee_goal_swings_the_spear_it_holds() {
 /// next strike, where a zombie's (every 20) rise 9.
 #[test]
 fn a_frostbites_arms_rise_half_of_its_attack_interval_before_the_strike() {
+    use crate::mobs::Who;
     use crate::mobs::goals::{Cx, Goal, MeleeAttack};
     use crate::mobs::world::{test_player, with_test_world};
-    use crate::mobs::Who;
 
     let mut raised = None;
     let ran = with_test_world(&[], |w, types| {

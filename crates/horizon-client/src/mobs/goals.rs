@@ -1708,8 +1708,12 @@ impl Goal for MeleeAttack {
             self.raise_arm += 1;
             // `ZombieAttackGoal.tick`: half of the goal's own attack interval,
             // 15 for a frostbite (`RangedZombieMeleeAttackGoal(..., 30, ...)`).
-            let interval = self.baby_interval.filter(|_| m.is_baby()).unwrap_or(self.interval);
-            m.ai.aggressive = self.raise_arm >= 5 && self.until_attack < adjusted(true, interval) / 2;
+            let interval = self
+                .baby_interval
+                .filter(|_| m.is_baby())
+                .unwrap_or(self.interval);
+            m.ai.aggressive =
+                self.raise_arm >= 5 && self.until_attack < adjusted(true, interval) / 2;
         }
     }
 }

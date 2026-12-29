@@ -12102,7 +12102,13 @@ mod tests {
         let lifted = is_item_billboard(&ProjectileKind::IceBall);
         assert!(lifted, "an ice ball takes the thrown item billboard's lift");
         let at = glam::Vec3::Y * 100.0;
-        let (lo, hi) = bounds(&thrown_item_quad(at, glam::Vec3::X, glam::Vec3::Y, 1.0, lifted));
+        let (lo, hi) = bounds(&thrown_item_quad(
+            at,
+            glam::Vec3::X,
+            glam::Vec3::Y,
+            1.0,
+            lifted,
+        ));
         assert_eq!((lo.y, hi.y), (99.875, 100.375));
     }
 

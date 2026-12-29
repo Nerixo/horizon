@@ -5542,7 +5542,10 @@ mod tests {
         assert!(shell(&mob).is_none(), "a baby frostbite draws no shell");
         mob.extra.age = 0;
         mob.invisible = true;
-        assert!(shell(&mob).is_none(), "an invisible frostbite's shell is not drawn");
+        assert!(
+            shell(&mob).is_none(),
+            "an invisible frostbite's shell is not drawn"
+        );
     }
 
     /// `MobTypes::load` reads every layer whose name shares the type's model
@@ -5553,7 +5556,10 @@ mod tests {
             return;
         };
         let frostbite = &types.types["minecraft:frostbite"];
-        assert!(frostbite.layer("frostbite#main").is_some(), "the body model");
+        assert!(
+            frostbite.layer("frostbite#main").is_some(),
+            "the body model"
+        );
         assert!(
             frostbite.layer("frostbite#outer").is_some(),
             "the frost shell model, `ModelLayers.FROSTBITE_OUTER_LAYER`"
