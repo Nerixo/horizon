@@ -2,7 +2,7 @@
 //! block state an enderman holds (`CarriedBlockLayer`). Also the block
 //! models mobs wear (`SnowGolemHeadLayer`, `MushroomCowMushroomLayer`).
 use super::Game;
-use horizon_client::mobs::renderer_facts::{HeadTransforms, head_transforms};
+use horizon_client::mobs::renderer_facts::head_transforms;
 use horizon_client::{
     items::ItemStack,
     mesher::Vertex,
@@ -66,13 +66,42 @@ fn banner_matrix(head: glam::Mat4) -> glam::Mat4 {
         * glam::Mat4::from_scale(glam::Vec3::new(2.0 / 3.0, -2.0 / 3.0, -2.0 / 3.0))
 }
 
+/// `CustomHeadLayer.Transforms`: where a renderer's head layer puts a worn item or skull.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeadTransforms {
+    y_offset: f32,
+    skull_y_offset: f32,
+    horizontal_scale: f32,
+    vertical_scale: f32,
+}
+
+impl HeadTransforms {
+    /// `CustomHeadLayer.Transforms.DEFAULT`.
+    const DEFAULT: Self = Self::new(0.0, 0.0, 1.0, 1.0);
+
+    const fn new(y_offset: f32, skull_y_offset: f32, horizontal: f32, vertical: f32) -> Self {
+        Self {
+            y_offset,
+            skull_y_offset,
+            horizontal_scale: horizontal,
+            vertical_scale: vertical,
+        }
+    }
+}
+
 /// The `CustomHeadLayer.Transforms` the mob's renderer adds its head layer with, or `None` for a
-/// renderer with no `CustomHeadLayer` (`renderer_facts::head_transforms` has the renderers).
+/// renderer with no `CustomHeadLayer`: in 26.3 only `HumanoidMobRenderer` (zombies, skeletons,
+/// piglins and their kin), `IllagerRenderer`, `VillagerRenderer`, `WanderingTraderRenderer`,
+/// `CopperGolemRenderer`, `SulfurCubeRenderer` and `AvatarRenderer` add one (`ArmorStandRenderer`
+/// too, drawn in `armor_stands.rs`). A creeper, pig, enderman, witch or giant draws nothing in its
+/// head slot.
 fn custom_head_transforms(mob: &Mob) -> Option<HeadTransforms> {
     if render::avatar(mob) {
         return Some(HeadTransforms::DEFAULT);
     }
-    head_transforms(mob.species())
+    head_transforms(mob.species()).map(|t| {
+        HeadTransforms::new(t.y_offset, t.skull_y_offset, t.horizontal_scale, t.vertical_scale)
+    })
 }
 
 /// `BlockDecorationLayer.submit` and `CopperGolemModel.applyBlockOnAntennaTransform`, then the

@@ -71,7 +71,8 @@ def compare(expected, actual):
             continue
         wanted = [float(x) for x in fact.split()]
         got = [float(x) for x in rust_heads[entity].split()]
-        if len(wanted) != len(got) or any(abs(a - b) > 1e-5 for a, b in zip(wanted, got)):
+        # `not all(…)`: a NaN on either side is a mismatch, where `abs(a - b) > 1e-5` would pass it.
+        if len(wanted) != len(got) or not all(abs(a - b) <= 1e-5 for a, b in zip(wanted, got)):
             problems.append(f'{entity}: head transforms vanilla {fact}, Horizon {" ".join(map(str, got))}')
         else:
             compared += 1
@@ -102,7 +103,8 @@ def main():
     print(f'vanilla types {len({entity for entity, _, _ in expected})}, in the mob table {len(table)}; {compared} facts compared')
     apart = sorted(key for key in KNOWN if key[0] in table)
     if apart:
-        print(f'{len(apart)} facts stand apart and are reported, not compared: '
+        noun, verb = ('fact', 'stands apart and is') if len(apart) == 1 else ('facts', 'stand apart and are')
+        print(f'{len(apart)} {noun} {verb} reported, not compared: '
               + '; '.join(f'{entity} {fact} ({KNOWN[(entity, fact)]})' for entity, fact in apart))
     # An empty or near-empty run compares nothing: the fixture did not read the mob table, or the
     # exporter produced no facts; main's tables agree with vanilla on more than fifty.
