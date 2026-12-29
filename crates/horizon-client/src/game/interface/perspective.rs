@@ -1368,7 +1368,7 @@ impl Game<'_> {
         };
         self.worn_wings_geometry(m, partial, chest, stack, wearer, base, light, out);
     }
-    /// `HumanoidMobRenderer` adds a `WingsLayer`: a zombie, husk, drowned,
+    /// `HumanoidMobRenderer` adds a `WingsLayer`: a zombie, husk, drowned, frostbite,
     /// zombie villager, skeleton, stray, wither skeleton, bogged, parched,
     /// piglin, piglin brute or zombified piglin draws the elytra its chest slot
     /// holds, on the baby elytra model while it is a baby. A mob never glides or

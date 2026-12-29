@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compare the renderer facts with vanilla: for every type in the mob table, the layers its vanilla
-renderer adds (`custom_head`, `wings`, `armor`, `held`) against `renderer_facts::has_wings_layer` and
-`stock_layer_mask::supported_for_species`, and the `CustomHeadLayer.Transforms` of its renderer against
-`renderer_facts::head_transforms`, with `VanillaRendererFactsExporter` (the constructors of the
-client's renderer classes, read with javap)."""
+renderer adds and the `CustomHeadLayer.Transforms` of its head layer, with `VanillaRendererFactsExporter`
+(the constructors of the client's renderer classes, read with javap). Horizon's side: `custom_head` and
+`wings` are `renderer_facts::head_transforms` and `renderer_facts::has_wings_layer`, the tables the game
+draws mobs by; `armor` and `held` are the stock layer mask a mod can hide or redraw
+(`stock_layer_mask::supported_for_species`), which names what the mod API offers, not what the game draws."""
 import argparse
 
 try:
@@ -16,9 +17,10 @@ except ImportError:
 # Facts that stand apart for a reason of their own, reported and not compared:
 # `(entity id, fact): the reason`. Every entry has to be on at least one side, or the run reports it.
 KNOWN = {
-    # The mannequin is drawn by the player's renderer in vanilla too (`AvatarRenderer`), and by
-    # `render::avatar` in Horizon; the tables compared here are the mobs' own.
-    ('minecraft:mannequin', 'wings'): "drawn by the player's renderer",
+    # Vanilla's `AvatarRenderer` adds a `WingsLayer`. Horizon draws a mannequin's head layer through
+    # `render::avatar`, but its wings through the mobs' table, which leaves the mannequin out: a
+    # mannequin's elytra draws no wings yet. A difference of its own, left for its own change.
+    ('minecraft:mannequin', 'wings'): 'Horizon draws no wings on a mannequin yet',
 }
 
 
@@ -100,7 +102,16 @@ def main():
     expected, actual = read(vanilla), read(rust)
     problems, compared = compare(expected, actual)
     table = {entity for entity, kind, _ in actual if kind == 'species'}
-    print(f'vanilla types {len({entity for entity, _, _ in expected})}, in the mob table {len(table)}; {compared} facts compared')
+    vanilla_types = {entity for entity, _, _ in expected}
+    print(f'vanilla types {len(vanilla_types)}, in the mob table {len(table)}; {compared} facts compared')
+    # A vanilla type with facts of the compared kinds that the mob table leaves out compares nothing:
+    # named here, so that a type the fixture loses does not pass for agreement.
+    compared_kinds = ({entity for entity, kind, fact in expected if kind == 'layer' and not fact.startswith('other:')}
+                      | {entity for entity, kind, _ in expected if kind == 'head'})
+    outside = sorted(compared_kinds - table)
+    if outside:
+        print(f'vanilla types with renderer facts outside the mob table, not compared ({len(outside)}): '
+              + ' '.join(outside))
     apart = sorted(key for key in KNOWN if key[0] in table)
     if apart:
         noun, verb = ('fact', 'stands apart and is') if len(apart) == 1 else ('facts', 'stand apart and are')

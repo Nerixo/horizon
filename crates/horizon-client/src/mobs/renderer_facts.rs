@@ -47,9 +47,10 @@ impl HeadTransforms {
 /// The `CustomHeadLayer.Transforms` the species' renderer adds its head layer with, or `None` for a
 /// renderer with no `CustomHeadLayer`: in 26.4.1 only `HumanoidMobRenderer` (zombies, the frostbite,
 /// skeletons, piglins and their kin), `IllagerRenderer`, `VillagerRenderer`, `WanderingTraderRenderer`,
-/// `CopperGolemRenderer`, `SulfurCubeRenderer` and `AvatarRenderer` add one (`ArmorStandRenderer`
-/// too, drawn in `armor_stands.rs`). A creeper, pig, enderman, witch or giant draws nothing in its
-/// head slot.
+/// `CopperGolemRenderer` and `SulfurCubeRenderer` add one, `ArmorStandRenderer` and `AvatarRenderer`
+/// too (`ArmorStandRenderer`'s layers are drawn in `armor_stands.rs`, and a mannequin's head layer is
+/// `render::avatar`'s, so the table gives the mannequin none). A creeper, pig, enderman, witch or
+/// giant draws nothing in its head slot.
 pub fn head_transforms(species: Species) -> Option<HeadTransforms> {
     Some(match species {
         Species::Zombie
@@ -84,7 +85,9 @@ pub fn head_transforms(species: Species) -> Option<HeadTransforms> {
 /// The species whose renderer extends `HumanoidMobRenderer`, which adds a `WingsLayer`:
 /// `AbstractZombieRenderer`'s (the zombie, husk, drowned and frostbite), `AbstractSkeletonRenderer`'s,
 /// `ZombieVillagerRenderer`, `PiglinRenderer` and `ZombifiedPiglinRenderer`. The illagers, villagers
-/// and other humanoid shapes draw no wings.
+/// and other humanoid shapes draw no wings. `ArmorStandRenderer` and `AvatarRenderer` add a
+/// `WingsLayer` too: a stand is no species of this table, and a mannequin's wings are not drawn yet
+/// (`tools/test_renderer_facts_parity.py` reports them as standing apart).
 pub fn has_wings_layer(species: Species) -> bool {
     matches!(
         species,

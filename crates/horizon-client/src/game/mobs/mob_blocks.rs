@@ -90,17 +90,23 @@ impl HeadTransforms {
 }
 
 /// The `CustomHeadLayer.Transforms` the mob's renderer adds its head layer with, or `None` for a
-/// renderer with no `CustomHeadLayer`: in 26.3 only `HumanoidMobRenderer` (zombies, skeletons,
-/// piglins and their kin), `IllagerRenderer`, `VillagerRenderer`, `WanderingTraderRenderer`,
-/// `CopperGolemRenderer`, `SulfurCubeRenderer` and `AvatarRenderer` add one (`ArmorStandRenderer`
-/// too, drawn in `armor_stands.rs`). A creeper, pig, enderman, witch or giant draws nothing in its
-/// head slot.
+/// renderer with no `CustomHeadLayer`: in 26.4.1 only `HumanoidMobRenderer` (zombies, the frostbite,
+/// skeletons, piglins and their kin), `IllagerRenderer`, `VillagerRenderer`, `WanderingTraderRenderer`,
+/// `CopperGolemRenderer` and `SulfurCubeRenderer` add one, `ArmorStandRenderer` and `AvatarRenderer`
+/// too (`renderer_facts::head_transforms` has the species' renderers; an avatar's head layer is
+/// `render::avatar`'s, and a stand's is drawn in `armor_stands.rs`). A creeper, pig, enderman, witch
+/// or giant draws nothing in its head slot.
 fn custom_head_transforms(mob: &Mob) -> Option<HeadTransforms> {
     if render::avatar(mob) {
         return Some(HeadTransforms::DEFAULT);
     }
     head_transforms(mob.species()).map(|t| {
-        HeadTransforms::new(t.y_offset, t.skull_y_offset, t.horizontal_scale, t.vertical_scale)
+        HeadTransforms::new(
+            t.y_offset,
+            t.skull_y_offset,
+            t.horizontal_scale,
+            t.vertical_scale,
+        )
     })
 }
 
