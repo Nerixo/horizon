@@ -80,6 +80,17 @@ pub trait Goal: std::fmt::Debug + Send + Sync {
             .next()
             .unwrap_or("Goal")
     }
+    /// `MeleeAttackGoal.attackInterval` of a `ZombieAttackGoal`, which
+    /// `tools/test_entity_type_facts_parity.py` compares with vanilla's; `None`
+    /// for any other goal.
+    fn zombie_attack_interval(&self) -> Option<i32> {
+        None
+    }
+    /// `RangedAttackGoal.stopWhenInRange()` of a ranged goal, which the same
+    /// comparison reads; `None` for any other goal.
+    fn stops_when_in_range(&self) -> Option<bool> {
+        None
+    }
 }
 impl Clone for Box<dyn Goal> {
     fn clone(&self) -> Self {
@@ -160,6 +171,22 @@ impl GoalSelector {
         self.goals
             .iter()
             .any(|g| g.running && g.goal.name() == name)
+    }
+    /// The attack intervals of its zombie attack goals, in registration order (each
+    /// goal's `zombie_attack_interval`).
+    pub fn zombie_attack_intervals(&self) -> Vec<i32> {
+        self.goals
+            .iter()
+            .filter_map(|g| g.goal.zombie_attack_interval())
+            .collect()
+    }
+    /// Whether its ranged goals stop once in range, in registration order (each
+    /// goal's `stops_when_in_range`).
+    pub fn ranged_stops_when_in_range(&self) -> Vec<bool> {
+        self.goals
+            .iter()
+            .filter_map(|g| g.goal.stops_when_in_range())
+            .collect()
     }
     fn stop(&mut self, i: usize, m: &mut Mob, cx: &mut Cx) {
         if self.goals[i].running {
@@ -1581,6 +1608,9 @@ impl Goal for MeleeAttack {
     goal_clone!();
     fn flags(&self) -> u8 {
         MOVE | LOOK
+    }
+    fn zombie_attack_interval(&self) -> Option<i32> {
+        self.zombie.then_some(self.interval)
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if cx.w.game_time - self.last_check < 20 {
