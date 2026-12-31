@@ -50,20 +50,26 @@ impl AvoidEntity {
         self.seen_when = Some(f);
         self
     }
-    /// The target the goal flees from, before the random retreat position and
-    /// the path. `AvoidEntityGoal` finds it with `TargetingConditions.forCombat()`:
-    /// for the player that is `canAttack` (`LivingEntity.canAttack` refuses a
-    /// player in Peaceful), the range scaled by `getVisibilityPercent` with a
-    /// floor of 2 and line of sight required; the species arm needs the line of
-    /// sight too, because `checkLineOfSight` defaults to true. Without them an
-    /// animal fled a player behind a wall, a sneaking or invisible one from the
-    /// full range, and in Peaceful where vanilla animals ignore the player.
+    /// `AvoidEntityGoal.canUse`: the target the goal flees from, before the
+    /// random retreat position and the path. The candidates are the entities
+    /// whose box meets the mob's box inflated by `(maxDist, 3.0, maxDist)`, and
+    /// the nearest of them that passes `TargetingConditions.forCombat()` is
+    /// taken: for the player that is `canAttack` (`LivingEntity.canAttack`
+    /// refuses a player in Peaceful), the range scaled by `getVisibilityPercent`
+    /// with a floor of 2 and line of sight required; the species arm needs the
+    /// line of sight too, because `checkLineOfSight` defaults to true. Without
+    /// them an animal fled a player behind a wall, a sneaking or invisible one
+    /// from the full range, and in Peaceful where vanilla animals ignore the
+    /// player.
     pub(super) fn avoid_target(&mut self, m: &mut Mob, cx: &mut Cx) -> Option<Vec3> {
         let max = f64::from(self.max_dist);
+        // `getEntitiesOfClass(avoidClass, getBoundingBox().inflate(maxDist, 3.0, maxDist))`: a
+        // player or mob whose box is more than three blocks above or below the mob's box is no
+        // candidate, however large `maxDist` is.
+        let reach = m.bounds().inflate(Vec3::new(max, 3.0, max));
         if matches!(self.what, Avoid::Player) {
             let wanted = cx.w.selected_player().is_none_or(|p| {
-                self.player_when.is_none_or(|f| f(m, p))
-                    && (p.position.y - m.position.y).abs() <= max + 3.0
+                self.player_when.is_none_or(|f| f(m, p)) && reach.intersects(p.bounds)
             });
             // `can_target_player` refuses a player in Peaceful (`spares_players`).
             if !wanted || !m.can_target_player(cx.w, max, true) {
@@ -75,14 +81,13 @@ impl AvoidEntity {
             return None;
         };
         let id = m.id;
-        let y = m.position.y;
         let seen_when = self.seen_when;
         let hit = cx.w.nearest_species(m.position, max, list, move |s| {
             s.id != id
                 && !s.invulnerable
                 && list.contains(&s.species)
                 && seen_when.is_none_or(|f| f(s))
-                && (s.position.y - y).abs() <= 3.0 + max
+                && reach.intersects(s.bounds)
                 && m.distance_sqr(s.position) <= max * max
                 && m.sees(cx.w, Who::Mob(s.id))
         });

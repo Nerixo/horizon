@@ -303,3 +303,110 @@ fn a_mob_does_not_look_at_the_player_riding_it() {
         "a player beside the pig is looked at; the one riding it is not"
     );
 }
+
+/// `AvoidEntityGoal.canUse` gathers the candidates in the mob's box inflated by `(maxDist, 3.0,
+/// maxDist)` (`getEntitiesOfClass`), so a player or mob whose box is more than three blocks above
+/// or below the mob's box is never fled, however large `maxDist` is. Whether `goal`, on a mob of
+/// `species` at (0.5, 65, 0.5) over a stone floor, finds a survival player (`other` `None`) or an
+/// idle armadillo of `other`, standing `dy` above it. `None` without the vanilla data.
+fn avoids_at(species: &str, other: Option<&str>, goal: &mut AvoidEntity, dy: f64) -> Option<bool> {
+    let build = |world: &mut crate::world::World,
+                 registry: &horizon_world::registry::BlockRegistry| {
+        for cx in -1..1 {
+            for cz in -1..1 {
+                world.chunks.insert(
+                    (cx, cz),
+                    std::sync::Arc::new(crate::chunk::Chunk::empty(cx, cz)),
+                );
+            }
+        }
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        for x in -4..5 {
+            for z in -4..5 {
+                world.set(x, 64, z, stone).unwrap();
+            }
+        }
+    };
+    let mut kinds = None;
+    with_built_test_world(&[], build, |_, types| {
+        kinds = Some((
+            types.types[species].clone(),
+            other.map(|k| types.types[k].clone()),
+        ));
+    });
+    let (kind, other_kind) = kinds?;
+    let mut out = None;
+    with_built_test_world(&[], build, |w, _| {
+        let mut world = w.clone();
+        let armadillo = other_kind.map(|k| {
+            Mob::new(2, Arc::new(k), Vec3::new(0.5, 65.0 + dy, 0.5), 0.0)
+                .seen(None, w.items.expect("items"))
+        });
+        let slots = armadillo
+            .as_ref()
+            .map(|a| crate::mobs::species_slots::SpeciesSlots::new(std::slice::from_ref(a)));
+        if let (Some(a), Some(s)) = (&armadillo, &slots) {
+            world.others = std::slice::from_ref(a);
+            world.species_slots = Some(s);
+        }
+        world.player = Some(test_player(Vec3::new(0.5, 65.0 + dy, 0.5)));
+        let mut m = Mob::new(1, Arc::new(kind), Vec3::new(0.5, 65.0, 0.5), 0.0);
+        let mut level = crate::health::TestLevel::new(0);
+        let mut events = Vec::new();
+        let mut cx = Cx {
+            w: &world,
+            level: &mut level.level(),
+            events: &mut events,
+        };
+        out = Some(goal.avoid_target(&mut m, &mut cx).is_some());
+    });
+    out
+}
+
+/// `AbstractFish.registerGoals`: `AvoidEntityGoal(Player, 8.0, 1.6, 1.4)`. A cod's box is 0.3
+/// tall and a player's 1.8 (`EntityType.COD`, `EntityType.PLAYER`): the cod's box inflated by 3
+/// reaches up to y = 68.3, so a player at y = 68 (box 68..69.8) is fled and one at y = 69 (box
+/// 69..70.8) is not, though both are within 8 blocks of the cod.
+#[test]
+#[ignore = "daily"]
+fn a_fish_does_not_flee_a_player_more_than_three_blocks_above_it() {
+    let mut cod = AvoidEntity::new(Avoid::Player, 8.0, 1.6, 1.4);
+    let Some(near) = avoids_at("minecraft:cod", None, &mut cod, 3.0) else {
+        return;
+    };
+    assert!(near, "a player three blocks above the cod is fled");
+    let Some(far) = avoids_at("minecraft:cod", None, &mut cod, 4.0) else {
+        return;
+    };
+    assert!(!far, "a player four blocks above the cod is fled");
+}
+
+/// `Spider.registerGoals`: `AvoidEntityGoal(Armadillo, 6.0, 1.0, 1.2)` for an armadillo that is
+/// not scared. A spider's box is 0.9 tall and an armadillo's 0.65 (`EntityType.SPIDER`,
+/// `EntityType.ARMADILLO`): the spider's box inflated by 3 reaches up to y = 68.9, so an armadillo
+/// at y = 68 (box 68..68.65) is fled and one at y = 69 (box 69..69.65) is not, though both are
+/// within 6 blocks of the spider.
+#[test]
+#[ignore = "daily"]
+fn a_spider_does_not_flee_an_armadillo_more_than_three_blocks_above_it() {
+    let mut spider = AvoidEntity::new(Avoid::Species(vec![Species::Armadillo]), 6.0, 1.0, 1.2)
+        .seen_when(|s| !s.armadillo_scared);
+    let Some(near) = avoids_at(
+        "minecraft:spider",
+        Some("minecraft:armadillo"),
+        &mut spider,
+        3.0,
+    ) else {
+        return;
+    };
+    assert!(near, "an armadillo three blocks above the spider is fled");
+    let Some(far) = avoids_at(
+        "minecraft:spider",
+        Some("minecraft:armadillo"),
+        &mut spider,
+        4.0,
+    ) else {
+        return;
+    };
+    assert!(!far, "an armadillo four blocks above the spider is fled");
+}
