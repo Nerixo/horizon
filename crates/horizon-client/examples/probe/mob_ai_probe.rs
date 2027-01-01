@@ -1346,7 +1346,7 @@ pub fn main() -> horizon_client::Result<()> {
             }
         });
         // The second player: the first one's view, standing where `player2` says and holding nothing.
-        let mut player2 = s.player2.map(|p| {
+        let player2 = s.player2.map(|p| {
             let mut view = player.clone().expect("player2 comes with player");
             view.position = Vec3::new(p[0], p[1], p[2]);
             view.bounds = Aabb::new(
