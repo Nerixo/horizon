@@ -410,3 +410,111 @@ fn a_spider_does_not_flee_an_armadillo_more_than_three_blocks_above_it() {
     };
     assert!(!far, "an armadillo four blocks above the spider is fled");
 }
+
+/// Two players, and `getNearestEntity` over them: the cod flees the nearest player that passes
+/// `TargetingConditions.forCombat()`. One four blocks above it is no candidate, so the cod flees a second
+/// player at its level, five or 7.5 blocks away, and `tick` measures that player for its speed: within seven
+/// blocks it sprints (1.4) and from farther it walks (1.6), although the player above is within seven. With
+/// the second player four blocks above as well nothing is fled. The tick starts on the player above, the
+/// nearer one. `(whom the goal flees, the speed `tick` then sets)`.
+fn flees_the_nearest_it_may(second: Vec3) -> Option<(Option<Vec3>, f64)> {
+    let build = |world: &mut crate::world::World,
+                 registry: &horizon_world::registry::BlockRegistry| {
+        for cx in -1..1 {
+            for cz in -1..1 {
+                world.chunks.insert(
+                    (cx, cz),
+                    std::sync::Arc::new(crate::chunk::Chunk::empty(cx, cz)),
+                );
+            }
+        }
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        for x in -4..9 {
+            for z in -4..5 {
+                world.set(x, 64, z, stone).unwrap();
+            }
+        }
+    };
+    let mut kind = None;
+    with_built_test_world(&[], build, |_, types| {
+        kind = Some(types.types["minecraft:cod"].clone())
+    });
+    let mut out = None;
+    with_built_test_world(&[], build, |w, _| {
+        let mut world = w.clone();
+        let mut above = test_player(Vec3::new(0.5, 69.0, 0.5));
+        above.uuid = [0, 0, 0, 1];
+        let mut other = test_player(second);
+        other.uuid = [0, 0, 0, 2];
+        let selection = super::super::player_selection::PlayerSelection::new(
+            vec![
+                super::super::player_selection::TickPlayer {
+                    entity_id: 100,
+                    connection: None,
+                    view: above.clone(),
+                },
+                super::super::player_selection::TickPlayer {
+                    entity_id: 200,
+                    connection: Some(7),
+                    view: other.clone(),
+                },
+            ],
+            Some(100),
+        )
+        .unwrap();
+        world.player = Some(above);
+        world.player_selection = Some(&selection);
+        let mut m = Mob::new(
+            1,
+            Arc::new(kind.clone().unwrap()),
+            Vec3::new(0.5, 65.0, 0.5),
+            0.0,
+        );
+        let mut goal = AvoidEntity::new(Avoid::Player, 8.0, 1.6, 1.4);
+        let mut level = crate::health::TestLevel::new(0);
+        let mut events = Vec::new();
+        let mut cx = Cx {
+            w: &world,
+            level: &mut level.level(),
+            events: &mut events,
+        };
+        let target = goal.avoid_target(&mut m, &mut cx);
+        goal.tick(&mut m, &mut cx);
+        out = Some((target, m.ai.nav.speed_modifier));
+    });
+    out
+}
+
+/// `AvoidEntityGoal.canUse` passes over a player who is no candidate for a farther one who is, and `tick`
+/// measures the player fled from.
+#[test]
+#[ignore = "daily"]
+fn a_cod_flees_the_nearest_player_it_may_flee_and_measures_that_one_for_its_speed() {
+    let Some((near, sprint)) = flees_the_nearest_it_may(Vec3::new(5.5, 65.0, 0.5)) else {
+        return;
+    };
+    assert_eq!(
+        near,
+        Some(Vec3::new(5.5, 65.0, 0.5)),
+        "the cod fled the player above it, or nobody"
+    );
+    assert_eq!(
+        sprint, 1.4,
+        "five blocks from the player it fled, the cod sprints"
+    );
+    let Some((far, walk)) = flees_the_nearest_it_may(Vec3::new(7.5, 65.0, 0.5)) else {
+        return;
+    };
+    assert_eq!(far, Some(Vec3::new(7.5, 65.0, 0.5)));
+    assert_eq!(
+        walk, 1.6,
+        "7.5 blocks from the player it fled, the cod walks: the player above is not measured"
+    );
+    let Some((none, _)) = flees_the_nearest_it_may(Vec3::new(5.5, 69.0, 0.5)) else {
+        return;
+    };
+    assert_eq!(
+        none, None,
+        "two players four blocks above the cod are both no candidate"
+    );
+}
